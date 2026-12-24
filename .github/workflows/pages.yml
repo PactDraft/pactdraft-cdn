@@ -30,7 +30,8 @@ jobs:
       - name: Prepare site folder
         run: |
           mkdir -p _site/image
-          cp image/*.* _site/image/ 2>/dev/null || true
+          # keep the 1280x720 files made above; copy only what is not there yet
+          for f in image/*.*; do [ -f "$f" ] && [ ! -e "_site/$f" ] && cp "$f" _site/image/; done || true
           cp index.html robots.txt _site/
           if [ -f CNAME ]; then cp CNAME _site/; fi
       - name: Check files and size
