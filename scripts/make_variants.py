@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parent.parent
 SRC, CACHE, OUT = ROOT / "image", ROOT / ".cache/variants", ROOT / "_site/image"
 KINDS = {"feature": (800, 45), "card": (480, 16)}      # target width, size budget in KB
+FULL = (1280, 720)                                    # published size of the main image (zoom and centre crop)
 SUPPORTED = {".jpg", ".jpeg", ".webp", ".png"}
 VERSION = "v1"
 
@@ -54,6 +55,27 @@ def encode(im, ext, budget_kb):
     return data
 
 
+def publish_full(p):
+    """image/<name> in the published site is exactly FULL pixels. The file in git is not changed."""
+    target, cached = OUT / p.name, CACHE / "full" / (hashlib.sha1(p.read_bytes()).hexdigest()[:16] + p.suffix.lower())
+    if not cached.exists():
+        im = ImageOps.exif_transpose(Image.open(p))
+        if im.size == FULL:
+            shutil.copyfile(p, cached)
+        else:
+            ext = p.suffix.lower()
+            if ext != ".png":
+                im = im.convert("RGB")
+            im = ImageOps.fit(im, FULL, Image.LANCZOS)
+            if ext == ".png":
+                im.save(cached, "PNG", optimize=True)
+            elif ext == ".webp":
+                im.save(cached, "WEBP", quality=88, method=6)
+            else:
+                im.save(cached, "JPEG", quality=88, optimize=True, progressive=True)
+    shutil.copyfile(cached, target)
+
+
 def main():
     index_file = CACHE / "index.json"
     try:
@@ -63,6 +85,7 @@ def main():
     for k in KINDS:
         (CACHE / k).mkdir(parents=True, exist_ok=True)
         (OUT / k).mkdir(parents=True, exist_ok=True)
+    (CACHE / "full").mkdir(parents=True, exist_ok=True)
     originals = sorted(p for p in SRC.glob("*.*") if p.is_file() and p.name != "README.txt")
     names, new, cached, skipped, failed = set(), 0, 0, 0, []
     for p in originals:
@@ -70,6 +93,10 @@ def main():
             skipped += 1
             continue
         names.add(p.name)
+        try:
+            publish_full(p)
+        except Exception as e:
+            print("::warning::could not resize %s: %s" % (p.name, e))
         key = hashlib.sha1(p.read_bytes() + (VERSION + str(KINDS)).encode()).hexdigest()[:16]
         have = all((CACHE / k / p.name).exists() for k in KINDS)
         if not (index.get(p.name) == key and have):
